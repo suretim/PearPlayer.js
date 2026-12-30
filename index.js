@@ -40,11 +40,15 @@ function PearPlayer(selector, token, opts) {
     self.src = opts.src || self.video.src;
     self.urlObj = url.parse(self.src);
     self.token = token;
-    self.useDataChannel = (opts.useDataChannel === false)? false : true;
     self.useMonitor = (opts.useMonitor === true)? true : false;
     self.useTorrent = (opts.useTorrent === false)? false : true;
     self.magnetURI = opts.magnetURI || undefined;
     self.trackers = opts.trackers && Array.isArray(opts.trackers) && opts.trackers.length > 0 ? opts.trackers : null;
+    // trackers 是 P2P 唯一发现源（私有 tracker 带票注入）：非数组/空数组/含非字符串任一命中即禁用 torrent 路径
+    if (!Array.isArray(opts.trackers) || opts.trackers.length === 0 || opts.trackers.some(function (tracker) { return typeof tracker !== 'string'; })) {
+        self.useTorrent = false;
+        console.warn('PearPlayer: trackers must be a non-empty array of strings, useTorrent disabled');
+    }
     self.autoPlay = (opts.autoplay === false)? false : true;
     self.dataChannels = opts.dataChannels || 2;
     self.peerId = getPeerId();
@@ -75,155 +79,27 @@ PearPlayer.prototype._start = function () {
     if (!getBrowserRTC()) {
         self.emit('exception', {errCode: 1, errMsg: 'This browser do not support WebRTC communication'});
         alert('This browser do not support WebRTC communication');
-        self.useDataChannel = false;
-    }
-    if (!window.WebSocket) {
-        self.useDataChannel = false;
     }
 
-    //test
-    // var nodes = [];
+    // 直接路径：以自身 src 作唯一 server 节点跑 nodeFilter 取 HEAD fileLength，不经任何外部节点服务
+    nodeFilter([{uri: self.src, type: 'server'}], function (nodes, fileLength) {            //筛选出可用的节点,以及回调文件大小
 
-    // self._startPlaying(nodes);
+        var length = nodes.length;
+        console.log('nodes:'+JSON.stringify(nodes));
 
-
-    self._getNodes(self.token, function (nodes) {
-        console.log('_getNodes:'+JSON.stringify(nodes));
-        // nodes = [{uri: 'https://000c29d049f4.webrtc.win:64892/qq.webrtc.win/free/planet.mp4', type: 'node'}]; //test
-        if (nodes) {
+        if (length) {
+            self.fileLength = fileLength;
+            console.log('nodeFilter fileLength:'+fileLength);
             self._startPlaying(nodes);
-            // if (self.useDataChannel) {
-            //     self._pearSignalHandshake();
-            // }
         } else {
-            self._fallBack();
+            self.emit('exception', {errCode: 2, errMsg: 'Access video source fail'});
         }
     });
 };
 
 PearPlayer.prototype._getNodes = function (token, cb) {
-    var self = this;
-
-    var postData = {
-        client_ip:'127.0.0.1',
-        host: self.urlObj.host,
-        uri: self.urlObj.path
-    };
-    postData = (function(obj){
-        var str = "?";
-
-        for(var prop in obj){
-            str += prop + "=" + obj[prop] + "&"
-        }
-        return str;
-    })(postData);
-
-    var xhr = new XMLHttpRequest();
-    xhr.open("GET", 'https://api.webrtc.win:6601/v1/customer/nodes'+postData);
-    xhr.timeout = 2000;
-    xhr.setRequestHeader('X-Pear-Token', self.token);
-    xhr.ontimeout = function() {
-        // self._fallBack();
-        cb(null);
-    };
-    xhr.onload = function () {
-        if (this.status >= 200 && this.status < 300 || this.status == 304) {
-
-            console.log(this.response);
-            var res = JSON.parse(this.response);
-            // console.log(res.nodes);
-            if (!res.nodes){
-                cb(null);
-                // var allNodes = [];
-                // allNodes.push({uri: 'https://qq.webrtc.win/free/Pear-Demo-SoundOfMusic_165.mp4', type: 'node'});           //examples
-                // allNodes.push({uri: 'https://qq.webrtc.win/free/Pear-Demo-SoundOfMusic_165.mp4', type: 'node'});           //examples
-                // allNodes.push({uri: 'https://qq.webrtc.win/free/Pear-Demo-SoundOfMusic_165.mp4', type: 'node'});           //examples
-                // console.log('allNodes:'+JSON.stringify(allNodes));
-                // nodeFilter(allNodes, function (nodes, fileLength) {            //筛选出可用的节点,以及回调文件大小
-                //
-                //     var length = nodes.length;
-                //     console.log('nodes:'+JSON.stringify(nodes));
-                //
-                //     if (length) {
-                //         self.fileLength = fileLength;
-                //         console.log('nodeFilter fileLength:'+fileLength);
-                //         // self.nodes = nodes;
-                //         if (length <= 2) {
-                //             // fallBack(nodes[0]);
-                //             nodes.push({uri: self.src, type: 'server'});
-                //             cb(nodes);
-                //             // self._fallBack();           //test
-                //         } else if (nodes.length >= 20){
-                //             nodes = nodes.slice(0, 20);
-                //             cb(nodes);
-                //         } else {
-                //             cb(nodes);
-                //         }
-                //     } else {
-                //         // self._fallBack();
-                //         cb(null);
-                //     }
-                // });
-
-
-            } else {
-                var nodes = res.nodes;
-                var allNodes = [];
-                var isLocationHTTP = location.protocol === 'http:' ? true : false;
-                for (var i=0; i<nodes.length; ++i){
-                    var protocol = nodes[i].protocol;
-                    if (protocol === 'webtorrent') {
-                        if (!self.magnetURI) {                     //如果用户没有指定magnetURI
-                            self.magnetURI = nodes[i].magnet_uri;
-                            console.log('_getNodes magnetURI:'+nodes[i].magnet_uri);
-                        }
-                    } else {
-                        if (isLocationHTTP || protocol !== 'http') {
-                            var host = nodes[i].host;
-                            var type = nodes[i].type;
-                            var path = self.urlObj.host + self.urlObj.path;
-                            var url = protocol+'://'+host+'/'+path;
-                            if (!self.nodeSet.has(url)) {
-                                allNodes.push({uri: url, type: type});
-                                self.nodeSet.add(url);
-                            }
-                        }
-                    }
-                }
-                console.log('allNodes:'+JSON.stringify(allNodes));
-
-                nodeFilter(allNodes, function (nodes, fileLength) {            //筛选出可用的节点,以及回调文件大小
-
-                    var length = nodes.length;
-                    console.log('nodes:'+JSON.stringify(nodes));
-
-                    if (length) {
-                        self.fileLength = fileLength;
-                        console.log('nodeFilter fileLength:'+fileLength);
-                        // self.nodes = nodes;
-                        if (length <= 2) {
-                            // fallBack(nodes[0]);
-                            nodes.push({uri: self.src, type: 'server'});
-                            cb(nodes);
-                            // self._fallBack();           //test
-                        } else if (nodes.length >= 20){
-                            nodes = nodes.slice(0, 20);
-                            cb(nodes);
-                        } else {
-                            cb(nodes);
-                        }
-                    } else {
-                        // self._fallBack();
-                        cb(null);
-                    }
-                });
-            }
-        } else {
-            // self._fallBack();
-            cb(null);
-        }
-    };
-    xhr.send();
+    // 私有部署无 Pear 云节点列表服务；保留 (token, cb) 回调形态：cb(null) 使 needmorenodes 链路置 noMoreNodes=true
+    if (cb) cb(null);
 };
 
 PearPlayer.prototype._fallBack = function (url) {
@@ -248,9 +124,6 @@ PearPlayer.prototype._fallBack = function (url) {
     //         self.fileLength = fileLength;
     //         console.log('nodeFilter fileLength:'+fileLength);
     //         self._startPlaying(nodes);
-    //         if (self.useDataChannel) {
-    //             self._pearSignalHandshake();
-    //         }
     //     } else {
     //         // self._fallBack();
     //         self.emit('exception', {errCode: 2, errMsg: 'Access video source fail'});
@@ -258,58 +131,6 @@ PearPlayer.prototype._fallBack = function (url) {
     // });
 
     this.isPlaying = true;
-};
-
-PearPlayer.prototype._pearSignalHandshake = function () {
-    var self = this;
-    var dcCount = 0;                            //目前建立的data channel数量
-
-    var websocket = new WebSocket('wss://signal.webrtc.win:7601/wss');
-    self.websocket = websocket;
-    websocket.onopen = function() {
-        console.log('websocket connection opened!');
-        var hash = md5(self.urlObj.host + self.urlObj.path);
-        websocket.push(JSON.stringify({
-            "action": "get",
-            "peer_id": self.peerId,
-            "host": self.urlObj.host,
-            "uri": self.urlObj.path,
-            "md5": hash
-        }));
-        // console.log('peer_id:'+self.peerId);
-    };
-    websocket.push = websocket.send;
-    websocket.send = function(data) {
-        if (websocket.readyState != 1) {
-            console.warn('websocket connection is not opened yet.');
-            return setTimeout(function() {
-                websocket.send(data);
-            }, 1000);
-        }
-        // console.log("send to signal is " + data);
-        websocket.push(data);
-    };
-    websocket.onmessage = function(e) {
-        var message = JSON.parse(e.data);
-        console.log("[simpleRTC] websocket message is: " + JSON.stringify(message));
-        // message = message.nodes[1];
-        var nodes = message.nodes;
-        for (var i=0;i<nodes.length;++i) {
-            var node = nodes[i];
-            if (!node.errorcode) {
-                if (dcCount === self.dataChannels) break;
-                console.log('dc message:'+JSON.stringify(node))
-                if (!self.JDMap[node.peer_id]) {
-                    self.JDMap[node.peer_id] = self.initDC(node);
-                    dcCount ++;
-                } else {
-                    console.log('datachannel 重复');
-                }
-            } else {
-                console.log('dc error message:'+JSON.stringify(message))
-            }
-        }
-    };
 };
 
 PearPlayer.prototype.initDC = function (message) {
@@ -399,10 +220,6 @@ PearPlayer.prototype._startPlaying = function (nodes) {
 
     d.on('loadedmetadata', function () {
 
-        if (self.useDataChannel) {
-            self._pearSignalHandshake();
-        }
-
         if (self.useTorrent && self.magnetURI) {
             var client = new WebTorrent();
             client.on('error', function () {
@@ -410,11 +227,7 @@ PearPlayer.prototype._startPlaying = function (nodes) {
             });
             console.log('magnetURI:'+self.magnetURI);
             client.add(self.magnetURI, {
-                    announce: self.trackers || [
-                        "wss://tracker.openwebtorrent.com",
-                        "wss://tracker.btorrent.xyz",
-                        "wss://tracker.fastcast.nz"
-                    ],
+                    announce: self.trackers || [],
                     store: d.store,
                     bitfield: d.bitfield
                 },

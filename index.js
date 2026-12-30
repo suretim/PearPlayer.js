@@ -43,6 +43,8 @@ function PearPlayer(selector, token, opts) {
     self.useMonitor = (opts.useMonitor === true)? true : false;
     self.useTorrent = (opts.useTorrent === false)? false : true;
     self.magnetURI = opts.magnetURI || undefined;
+    self.torrentMetaUrl = opts.torrentMetaUrl;
+    self.iceServers = opts.iceServers || [];
     self.trackers = opts.trackers && Array.isArray(opts.trackers) && opts.trackers.length > 0 ? opts.trackers : null;
     // trackers 是 P2P 唯一发现源（私有 tracker 带票注入）：非数组/空数组/含非字符串任一命中即禁用 torrent 路径
     if (!Array.isArray(opts.trackers) || opts.trackers.length === 0 || opts.trackers.some(function (tracker) { return typeof tracker !== 'string'; })) {
@@ -220,23 +222,56 @@ PearPlayer.prototype._startPlaying = function (nodes) {
 
     d.on('loadedmetadata', function () {
 
-        if (self.useTorrent && self.magnetURI) {
-            var client = new WebTorrent();
+        if (self.useTorrent && (self.magnetURI || self.torrentMetaUrl)) {
+            // opts 不在 _startPlaying 作用域内：iceServers 在构造器解析为 self.iceServers（C1）
+            var client = new WebTorrent({rtcConfig: {iceServers: self.iceServers}});
             client.on('error', function () {
 
             });
-            console.log('magnetURI:'+self.magnetURI);
-            client.add(self.magnetURI, {
-                    announce: self.trackers || [],
-                    store: d.store,
-                    bitfield: d.bitfield
-                },
-                function (torrent) {
-                    console.log('Torrent:', torrent);
+            // 原 magnet 分支抽成函数，供 torrentMetaUrl 失败时回退复用（彩排 G2）
+            var addMagnet = function () {
+                console.log('magnetURI:'+self.magnetURI);
+                client.add(self.magnetURI, {
+                        announce: self.trackers || [],
+                        store: d.store,
+                        bitfield: d.bitfield
+                    },
+                    function (torrent) {
+                        console.log('Torrent:', torrent);
 
-                    d.addTorrent(torrent);
-                }
-            );
+                        d.addTorrent(torrent);
+                    }
+                );
+            };
+            if (self.torrentMetaUrl) {
+                // torrentMetaUrl 优先于 magnetURI：fetch .torrent 的 ArrayBuffer 走 client.add(buffer)（C1）
+                fetch(self.torrentMetaUrl).then(function (r) {
+                    return r.arrayBuffer();
+                }).then(function (buf) {
+                    // A2-01: pear 改版 Torrent 不建默认 store（lib/lib/torrent.js:96 只读 opts.store），
+                    // 裸 buffer 必须带 store/bitfield 并经回调接入 dispatcher，否则 _verifyPieces 调 self.store.get 直接 TypeError
+                    client.add(Buffer.from(buf), {
+                            announce: self.trackers || [],
+                            store: d.store,
+                            bitfield: d.bitfield
+                        },
+                        function (torrent) {
+                            console.log('Torrent:', torrent);
+
+                            d.addTorrent(torrent);
+                        }
+                    );
+                }).catch(function () {
+                    // 回退结构（彩排 G2）：有 magnetURI 重走原 magnet 分支；无则 console.warn 不建 torrent（HTTP 源照常播）
+                    if (self.magnetURI) {
+                        addMagnet();
+                    } else {
+                        console.warn('PearPlayer: torrentMetaUrl fetch failed, no magnetURI fallback, HTTP playback continues');
+                    }
+                });
+            } else {
+                addMagnet();
+            }
         }
     });
 

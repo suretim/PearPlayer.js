@@ -1,0 +1,11 @@
+# Tracker image only needs package*.json and server/; keep the build context
+# small and prevent a host node_modules from shadowing the image's npm layer.
+node_modules
+.git
+.caliber
+dist
+examples
+fig
+docs
+.DS_Store
+.idea

@@ -1,0 +1,25 @@
+# Private WebTorrent tracker image for PearPlayer (server/pear-tracker.js).
+# Base pinned to node:20-bookworm-slim per plan G6 (2026-12-30).
+FROM node:20-bookworm-slim
+
+WORKDIR /app
+
+# Manifests first so the dependency layer stays cached across server/ edits.
+COPY package.json package-lock.json ./
+
+# --omit=dev is required: bittorrent-tracker@9.19.0 and ws@7.5.16 live in
+# dependencies (not devDependencies); browserify et al. are build-only.
+RUN npm ci --omit=dev
+
+# COPY after npm ci keeps source-only changes from invalidating the npm layer.
+COPY server/ ./server/
+
+ENV NODE_ENV=production
+EXPOSE 18095
+
+# Unprivileged user shipped with the official node image; port 18095 is >1024.
+USER node
+
+# Entry requires non-empty PEAR_SHARED_SECRET (fail-closed exit 1) and reads
+# optional PEAR_TRACKER_PORT (default 18095) at startup.
+CMD ["node", "server/pear-tracker.js"]

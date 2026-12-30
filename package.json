@@ -5,6 +5,7 @@
   "main": "index.js",
   "dependencies": {
     "babili": "^0.1.4",
+    "bittorrent-tracker": "9.19.0",
     "blueimp-md5": "^2.7.0",
     "buffer": "^5.0.6",
     "end-of-stream": "^1.4.0",
@@ -15,7 +16,8 @@
     "mp4box": "^0.3.15",
     "readable-stream": "^2.2.9",
     "render-media": "^2.10.0",
-    "webtorrent": "^0.98.16"
+    "webtorrent": "^0.98.16",
+    "ws": "7.5.16"
   },
   "devDependencies": {
     "browserify": "^17.0.1",

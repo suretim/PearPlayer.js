@@ -104,3 +104,15 @@ MIT. Copyright (c) [Pear Limited](https://pear.hk) and [snowinszu](https://githu
 
 ### 帮助与支持
 E-mail: <service@pear.hk>；用户QQ群：`373594967`；[CP/CDN接入、OEM与其他商务合作](https://github.com/PearInc/FogVDN)
+
+---
+
+### 许可证状态核查（2026-12-30 实测，挂起项交用户裁定）
+
+本 fork 的许可证声明三态互相矛盾，尚未定案：
+
+- 本文件 License 节写 **MIT**：`MIT. Copyright (c) [Pear Limited](https://pear.hk) and [snowinszu](https://github.com/snowinszu).`
+- `package.json` 写 `"license": "ISC"`
+- 仓库树无 `LICENSE` 文件
+
+在用户裁定前，按「仍不明」分支处理：全仓派生源文件（`index.js`、`lib/**/*.js`）头部统一加注记 `Based on PearPlayer.js © Pear Limited and snowinszu`。上游原仓 `https://github.com/PearInc/PearPlayer.js` 的 LICENSE/README 声明未独立核验；许可证结论留待用户裁定后更新本节。

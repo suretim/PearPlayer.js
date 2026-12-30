@@ -1,3 +1,4 @@
+/* Based on PearPlayer.js © Pear Limited and snowinszu */
 /**
  * Created by Tim on 17-6-6.
  */
@@ -105,6 +106,7 @@ PearPlayer.prototype._getNodes = function (token, cb) {
 };
 
 PearPlayer.prototype._fallBack = function (url) {
+    window.__pearFallbackInvoked = (window.__pearFallbackInvoked||0)+1;
     var self = this;
 
     if (this.isPlaying) return;

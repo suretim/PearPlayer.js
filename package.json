@@ -18,12 +18,13 @@
     "webtorrent": "^0.98.16"
   },
   "devDependencies": {
+    "browserify": "^17.0.1",
     "copy": "^0.1.2",
     "del": "^2.0.2"
   },
   "scripts": {
     "test": "",
-    "build": "browserify index.js -s PearPlayer > pear-player.js",
+    "build": "browserify index.js --standalone PearPlayer -o dist/pear-player.js",
     "uglify": "browserify -s PearPlayer -e ./ | babili > ./dist/pear-player.min.js"
   },
   "author": "Xie Ting Pear Limited",

@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>PearPlayer farm test — T-A7</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <style>
+        body { font-family: monospace; margin: 16px; }
+        #status { padding: 8px 12px; border: 2px solid #333; font-weight: bold; margin-bottom: 8px; }
+        #status[data-state="playing"] { border-color: #0a7d00; color: #0a7d00; }
+        #status[data-state="failed"], #status[data-state="timeout"] { border-color: #b00020; color: #b00020; }
+        #failure { background: #fde8e8; border: 2px solid #b00020; color: #b00020; padding: 8px 12px; margin-bottom: 8px; }
+        #assertions li { margin: 4px 0; }
+        #assertions li[data-state="pass"] { color: #0a7d00; }
+        #assertions li[data-state="fail"] { color: #b00020; font-weight: bold; }
+        #assertions li[data-state="skip"], #assertions li[data-state="wait"] { color: #666; }
+        video { width: 480px; max-width: 100%; background: #000; display: block; margin: 12px 0; }
+    </style>
+</head>
+<body>
+<h1>PearPlayer farm test — T-A7</h1>
+
+<div id="status" data-state="loading">LOADING: initializing…</div>
+<div id="failure" hidden></div>
+
+<video id="pearvideo" controls playsinline muted></video>
+
+<h2>Assertions</h2>
+<ul id="assertions">
+    <li id="a1" data-state="wait">A1 HTTP source draws frames: WAIT</li>
+    <li id="a2" data-state="wait">A2 zero cross-origin resource requests: WAIT</li>
+    <li id="a3" data-state="wait">A3 __pearFallbackInvoked === 0: WAIT</li>
+    <li id="a4" data-state="wait">A4 403 negative case shows failure (not white-screen): WAIT</li>
+</ul>
+
+<h2>Run parameters</h2>
+<pre id="params"></pre>
+
+<script>
+    // T-A4 review Minor (parked pointer carry): __pearFallbackInvoked is undefined
+    // until _fallBack's first run, so preset it BEFORE PearPlayer loads; otherwise
+    // the assertion `=== 0` is a false red on a clean run.
+    window.__pearFallbackInvoked = 0;
+    window.__pearMonitorLog = [];
+    window.__pearErrors = [];
+</script>
+<script src="../dist/pear-player.js"></script>
+<script>
+    (function () {
+        'use strict';
+
+        // Query parameters (all optional except ticket/turn_* for the P2P path):
+        //   ?src=/forbidden.mp4&expect=fail   -> 403 negative case (assertion A4)
+        //   ?ticket=...&turn_username=...&turn_credential=...  -> from server/sign-ticket.js
+        //   ?turn_url=turn:host:3478?transport=udp[,turn:...]  -> default local placeholder
+        var qs = new URLSearchParams(location.search);
+        var SRC = qs.get('src') || 'fixtures/sample.mp4';
+        var EXPECT = qs.get('expect') || 'normal';
+        var TICKET = qs.get('ticket') || '';
+        var TURN_USERNAME = qs.get('turn_username') || '';
+        var TURN_CREDENTIAL = qs.get('turn_credential') || '';
+        var turnUrls = (qs.get('turn_url') || 'turn:127.0.0.1:3478?transport=udp').split(',');
+
+        var trackerWs = 'ws://127.0.0.1:18095/' + (TICKET ? ('?ticket=' + encodeURIComponent(TICKET)) : '');
+
+        // C1 opts: torrentMetaUrl (/torrent served by examples/serve_farm_test.py),
+        // trackers = ticketed ws URL, iceServers = turn.urls.map(...) with NO stun entry
+        // (coturn turn: URL doubles as STUN binding, A-F27/R2-B08).
+        var opts = {
+            type: 'mp4',
+            src: SRC,
+            autoplay: true,
+            useTorrent: true,
+            useMonitor: true,
+            torrentMetaUrl: location.origin + '/torrent',
+            trackers: TICKET ? [trackerWs] : [],
+            iceServers: TURN_USERNAME ? turnUrls.map(function (u) {
+                return {urls: u, username: TURN_USERNAME, credential: TURN_CREDENTIAL};
+            }) : []
+        };
+
+        var video = document.querySelector('#pearvideo');
+        var statusEl = document.getElementById('status');
+        var failureEl = document.getElementById('failure');
+        var assertEls = {
+            a1: document.getElementById('a1'),
+            a2: document.getElementById('a2'),
+            a3: document.getElementById('a3'),
+            a4: document.getElementById('a4')
+        };
+        var assertLabels = {
+            a1: 'A1 HTTP source draws frames',
+            a2: 'A2 zero cross-origin resource requests',
+            a3: 'A3 __pearFallbackInvoked === 0',
+            a4: 'A4 403 negative case shows failure (not white-screen)'
+        };
+        window.__pearAssertions = {};
+
+        function setAssert(id, state, detail) {
+            assertEls[id].dataset.state = state;
+            assertEls[id].textContent = assertLabels[id] + ': ' + state.toUpperCase() + ' — ' + detail;
+            window.__pearAssertions[id] = {state: state, detail: detail};
+        }
+
+        function setStatus(state, text) {
+            statusEl.dataset.state = state;
+            statusEl.textContent = text;
+        }
+
+        function lastReason() {
+            var errs = window.__pearErrors;
+            return errs.length ? errs[errs.length - 1].reason : 'unknown';
+        }
+
+        function showFailure(reason) {
+            window.__pearErrors.push({reason: reason, t: Date.now()});
+            failureEl.hidden = false;
+            failureEl.textContent = 'FAILED: ' + reason;
+            setStatus('failed', 'FAILED: ' + reason);
+        }
+
+        video.addEventListener('error', function () {
+            var err = video.error;
+            showFailure('video error code=' + (err ? err.code : '?') + ' message=' + (err ? err.message : ''));
+        });
+
+        // Event-name compatibility layer (K4): names below were read from
+        // lib/dispatcher.js useMonitor branches (dispatcher emits
+        // downloaded/fograte/fogspeed/cloudspeed/buffersources/sourcemap/traffic)
+        // and from PearPlayer's forwarding (progress replaces downloaded). Every
+        // event that fires is recorded; P2P-rate math is deliberately NOT computed
+        // here (ECS-segment metric, tracker/coturn logs).
+        var MONITOR_EVENTS = [
+            'begin', 'progress', 'done', 'canplay', 'loadedmetadata', 'exception', 'error',
+            'fograte', 'fogspeed', 'cloudspeed', 'buffersources', 'sourcemap', 'traffic'
+        ];
+
+        // Set LOADING before construction so a constructor throw (showFailure ->
+        // state=failed) is never overwritten back to loading afterwards.
+        setStatus('loading', 'LOADING: source = ' + SRC);
+
+        var player = null;
+        try {
+            player = new PearPlayer('#pearvideo', '', opts);
+            window.__pearPlayer = player;
+            MONITOR_EVENTS.forEach(function (name) {
+                player.on(name, function () {
+                    window.__pearMonitorLog.push({
+                        event: name,
+                        args: Array.prototype.slice.call(arguments),
+                        t: Date.now()
+                    });
+                });
+            });
+            player.on('exception', function (e) {
+                showFailure('exception errCode=' + (e && e.errCode) + ' errMsg=' + (e && e.errMsg));
+            });
+        } catch (err) {
+            showFailure('constructor threw: ' + (err && err.message ? err.message : String(err)));
+        }
+
+        document.getElementById('params').textContent = JSON.stringify({
+            src: SRC,
+            expect: EXPECT,
+            ticketProvided: !!TICKET,
+            turnUsernameProvided: !!TURN_USERNAME,
+            turnUrlCount: turnUrls.length,
+            trackersCount: opts.trackers.length,
+            iceServersCount: opts.iceServers.length,
+            monitorEvents: MONITOR_EVENTS
+        }, null, 2);
+
+        // In-page proxy for assertion A2: zero cross-origin http(s) subresource
+        // requests (superset of the four-domain check; the Network panel remains
+        // authoritative, and the page itself must not contain those host literals).
+        function crossOriginHttpEntries() {
+            var entries = (window.performance && performance.getEntriesByType)
+                ? performance.getEntriesByType('resource') : [];
+            return entries.filter(function (e) {
+                var u;
+                try { u = new URL(e.name, location.href); } catch (err) { return false; }
+                if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+                return u.origin !== location.origin;
+            });
+        }
+
+        var NORMAL_TIMEOUT_MS = 10000;
+        var FAIL_TIMEOUT_MS = 8000;
+        var startedAt = Date.now();
+
+        function tick() {
+            var elapsed = Date.now() - startedAt;
+            // Media drawing evidence: readyState >= 2 (HAVE_CURRENT_DATA) or clock advancing.
+            var drawing = video.currentTime > 0 || video.readyState >= 2;
+            var failed = window.__pearErrors.length > 0;
+
+            var cross = crossOriginHttpEntries();
+            setAssert('a2', cross.length === 0 ? 'pass' : 'fail',
+                cross.length === 0
+                    ? '0 cross-origin http(s) requests'
+                    : 'cross-origin requests: ' + cross.map(function (e) { return e.name; }).join(', '));
+
+            var fb = window.__pearFallbackInvoked;
+            setAssert('a3', fb === 0 ? 'pass' : 'fail', '__pearFallbackInvoked = ' + fb);
+
+            if (EXPECT === 'fail') {
+                // Negative run: playback must NOT happen; a visible failure must surface.
+                setAssert('a1', 'skip', 'negative run (expects failure, not playback)');
+                if (failed) {
+                    setAssert('a4', 'pass', 'failure surfaced: ' + lastReason());
+                } else if (drawing) {
+                    setAssert('a4', 'fail', '403 URL produced playback (false success)');
+                } else if (elapsed > FAIL_TIMEOUT_MS) {
+                    setAssert('a4', 'fail', 'no failure surfaced within ' + FAIL_TIMEOUT_MS + 'ms (white screen)');
+                    if (statusEl.dataset.state !== 'failed') {
+                        setStatus('timeout', 'TIMEOUT: no failure and no playback after ' + FAIL_TIMEOUT_MS + 'ms');
+                    }
+                } else {
+                    setAssert('a4', 'wait', 'expecting failure state from 403 URL');
+                }
+            } else {
+                // Normal run: A1 requires frames.
+                if (drawing) {
+                    setAssert('a1', 'pass', 'video drawing (readyState=' + video.readyState +
+                        ', currentTime=' + video.currentTime.toFixed(2) + 's)');
+                    if (!failed) {
+                        setStatus('playing', 'PLAYING: video drawing — readyState=' + video.readyState +
+                            ', currentTime=' + video.currentTime.toFixed(2) + 's');
+                    }
+                } else if (failed) {
+                    setAssert('a1', 'fail', 'playback error: ' + lastReason());
+                } else if (elapsed > NORMAL_TIMEOUT_MS) {
+                    setAssert('a1', 'fail', 'no frames within ' + NORMAL_TIMEOUT_MS +
+                        'ms (readyState=' + video.readyState + ')');
+                    if (statusEl.dataset.state !== 'failed') {
+                        setStatus('timeout', 'TIMEOUT: no playback after ' + NORMAL_TIMEOUT_MS + 'ms');
+                    }
+                } else {
+                    setAssert('a1', 'wait', 'waiting for video frames');
+                }
+                setAssert('a4', 'skip', 'negative run: reload with ?src=/forbidden.mp4&expect=fail');
+            }
+
+            setTimeout(tick, 200);
+        }
+
+        tick();
+    })();
+</script>
+</body>
+</html>

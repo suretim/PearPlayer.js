@@ -4,3 +4,6 @@
 
 # caliber campaign artifacts (2026-12-30 pear-timelapse)
 .caliber/
+
+# T-A7 local test media (CC0 sample, downloaded on demand; see task-T-A7-report.md)
+examples/fixtures/sample.mp4

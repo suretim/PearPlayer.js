@@ -47,24 +47,34 @@ server.ws.on('connection', (socket, req) => {
 // the library's would run too late: the library responds synchronously.
 const origOnWebSocketRequest = server._onWebSocketRequest.bind(server)
 server._onWebSocketRequest = function (socket, opts, params) {
+  // ws 7.5.16 delivers text frames as string but binary frames as Buffer;
+  // both must be normalized before classification, else a binary frame skips
+  // the binding check and the library still parses it via JSON.parse(Buffer).
+  const raw = typeof params === 'string' ? params : (Buffer.isBuffer(params) ? params.toString('utf8') : null)
   let msg = null
-  try {
-    msg = typeof params === 'string' ? JSON.parse(params) : null
-  } catch (err) {
-    msg = null // let the library handle malformed payloads with its failure response
-  }
-  if (msg && msg.action === 'announce') {
-    // Wire format carries info_hash as a 20-char binary (latin1) string;
-    // same conversion as lib/common.binaryToHex.
-    const hex = typeof msg.info_hash === 'string' && msg.info_hash.length === 20
-      ? Buffer.from(msg.info_hash, 'binary').toString('hex')
-      : null
-    if (!hex || hex !== socket.__pearInfohash) {
-      socket.terminate()
-      return
+  if (raw != null) {
+    try {
+      msg = JSON.parse(raw)
+    } catch (err) {
+      msg = null
     }
   }
-  return origOnWebSocketRequest(socket, opts, params)
+  // WS tracker only permits announce: scraping (library falls back to all
+  // torrents when info_hash is absent) would leak cross-tenant swarm counts.
+  if (!msg || typeof msg !== 'object' || msg.action !== 'announce') {
+    socket.terminate()
+    return
+  }
+  // Wire format carries info_hash as a 20-char binary (latin1) string;
+  // same conversion as lib/common.binaryToHex.
+  const hex = typeof msg.info_hash === 'string' && msg.info_hash.length === 20
+    ? Buffer.from(msg.info_hash, 'binary').toString('hex')
+    : null
+  if (!hex || hex !== socket.__pearInfohash) {
+    socket.terminate()
+    return
+  }
+  return origOnWebSocketRequest(socket, opts, raw)
 }
 
 server.on('error', err => {

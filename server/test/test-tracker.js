@@ -1,11 +1,15 @@
 'use strict'
 
 // Node assertion script for pear-tracker WS ticket gate (T-A5).
-// Spawns server/pear-tracker.js on a private port and drives four ws states:
-//   [calibration] valid ticket + matching info_hash -> announce response
+// Spawns server/pear-tracker.js on a private port and drives ws states:
+//   [calibration] text-frame valid ticket + matching info_hash -> announce response
 //   1. no ticket -> terminate
 //   2. bad ticket -> terminate
-//   3. valid ticket A + announce info_hash B -> terminate (binary 20-byte info_hash)
+//   3. valid ticket A + text announce info_hash B -> terminate (20-byte binary info_hash in JSON)
+//   4. valid ticket A + binary WS frame announce info_hash B -> terminate
+//   5. scrape without info_hash -> terminate (library would list all torrents)
+//   6. scrape info_hash B with ticket A -> terminate
+//   [regression] text-frame announce own infohash -> announce response
 // Plus secret gate check: empty PEAR_SHARED_SECRET -> exit code 1.
 
 const assert = require('assert')
@@ -204,6 +208,54 @@ async function main () {
         res.closed && res.messages.length === 0,
         `closed=${res.closed} messages=${JSON.stringify(res.messages)}`)
     }
+
+    // State 4: binary WS frame carrying announce B -> terminate (ws delivers Buffer)
+    {
+      const res = await runScenario({
+        url: `${base}?ticket=${encodeURIComponent(ticketA)}`,
+        sendOnOpen: Buffer.from(announcePayload(INFOHASH_B), 'utf8')
+      })
+      report('state 4: binary frame announce infohash B (ticket A) -> terminate (no announce response)',
+        res.closed && res.messages.length === 0,
+        `closed=${res.closed} messages=${JSON.stringify(res.messages)}`)
+    }
+
+    // State 5: scrape without info_hash (library would list all torrents) -> terminate
+    {
+      const res = await runScenario({
+        url: `${base}?ticket=${encodeURIComponent(ticketA)}`,
+        sendOnOpen: JSON.stringify({ action: 'scrape' })
+      })
+      report('state 5: scrape without info_hash -> terminate (no scrape response)',
+        res.closed && res.messages.length === 0,
+        `closed=${res.closed} messages=${JSON.stringify(res.messages)}`)
+    }
+
+    // State 6: scrape targeting infohash B (ticket A) -> terminate
+    {
+      const res = await runScenario({
+        url: `${base}?ticket=${encodeURIComponent(ticketA)}`,
+        sendOnOpen: JSON.stringify({ action: 'scrape', info_hash: [toBinary(INFOHASH_B)] })
+      })
+      report('state 6: scrape infohash B (ticket A) -> terminate (no scrape response)',
+        res.closed && res.messages.length === 0,
+        `closed=${res.closed} messages=${JSON.stringify(res.messages)}`)
+    }
+
+    // Positive regression after the fix: text-frame announce for own infohash
+    // must still get an announce response.
+    try {
+      const raw = await waitForPositive({
+        url: `${base}?ticket=${encodeURIComponent(ticketA)}`,
+        sendOnOpen: announcePayload(INFOHASH_A)
+      })
+      const msg = JSON.parse(raw)
+      const ok = msg.action === 'announce' &&
+        Buffer.from(msg.info_hash, 'binary').toString('hex') === INFOHASH_A
+      report('regression: text-frame announce own infohash gets announce response', ok, raw)
+    } catch (err) {
+      report('regression: text-frame announce own infohash gets announce response', false, err.message)
+    }
   } finally {
     child.kill()
   }
@@ -214,7 +266,7 @@ main().then(() => {
     console.log(`\nRESULT: FAIL (${failed} failures)`)
     process.exit(1)
   }
-  console.log('\nRESULT: PASS (5 checks)')
+  console.log('\nRESULT: PASS (9 checks)')
 }).catch(err => {
   console.error('FAIL harness error:', err && err.stack || err)
   process.exit(1)

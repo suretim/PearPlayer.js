@@ -20,7 +20,6 @@
 构建与推送（T-B7 ①）：
 
 ```bash
-npm run build
 docker build -f Dockerfile.tracker -t <registry>/pear-tracker:v0.1.0 .
 docker push <registry>/pear-tracker:v0.1.0
 # 镜像内容烟测（T-B7）：

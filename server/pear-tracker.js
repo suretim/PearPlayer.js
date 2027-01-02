@@ -77,10 +77,19 @@ server._onWebSocketRequest = function (socket, opts, params) {
   return origOnWebSocketRequest(socket, opts, raw)
 }
 
+let listening = false
 server.on('error', err => {
   console.error('[pear-tracker] server error:', err && err.message)
+  // 修复批 F2（pear-farm-fixes）：listen 阶段错误必须退码——EADDRINUSE/EACCES
+  // 只打日志不退码 = 容器 restart 循环零诊断（docker logs 永远只有最后一行日志）。
+  // 已成功 listen 后的运行期错误不退码（ws 单连接错误不上抛到这里，退码只会把
+  // 瞬时抖动放大成全量重启）。
+  if (!listening || err.code === 'EADDRINUSE' || err.code === 'EACCES') {
+    process.exit(1)
+  }
 })
 
 server.listen(port, '0.0.0.0', () => {
-  console.log(`[pear-tracker] listening on 0.0.0.0:${port}`)
+  listening = true
+  console.log(`[pear-tracker] listening on 0.0.0.0:${port} (pid ${process.pid})`)
 })
